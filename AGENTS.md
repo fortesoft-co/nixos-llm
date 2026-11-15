@@ -29,7 +29,8 @@ commit it, never reference it from tracked files.
 
 ```
 flake.nix                   nixosModules.llm: this module + nixos-model-pins
-                            (its constructors arrive as modelPinsLib)
+                            (its constructors are passed to modules/default.nix
+                            directly — never via _module.args)
 modules/options.nix         cfg.llm.* — the whole option surface
 modules/pins.nix            core: models → one model-pins instance ("llm",
                             units llm-models-fetch/-install/-verify), one

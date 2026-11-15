@@ -6,10 +6,10 @@
 # <dataDir>/models/<basename>: models that share a file (two quants
 # with the same vision projector) share its pin. A basename claimed
 # with different bytes or a different origin is an eval-time error.
+modelPinsLib:
 {
   config,
   lib,
-  modelPinsLib,
   ...
 }:
 let
