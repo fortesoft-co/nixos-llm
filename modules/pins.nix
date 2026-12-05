@@ -22,7 +22,7 @@ let
 
   filesOf =
     m:
-    [ m.gguf ] ++ lib.optional (m.mmproj != null) m.mmproj;
+    [ m.gguf ] ++ lib.optional (m.mmproj != null) m.mmproj ++ lib.optional (m.mtp != null) m.mtp;
 
   rows = lib.concatLists (
     lib.mapAttrsToList (
@@ -69,7 +69,7 @@ in
   config = lib.mkMerge [
     {
       cfg.llm.modelPaths = lib.mapAttrs (
-        _: m: { gguf = pathOf m.gguf; } // lib.optionalAttrs (m.mmproj != null) { mmproj = pathOf m.mmproj; }
+        _: m: { gguf = pathOf m.gguf; } // lib.optionalAttrs (m.mmproj != null) { mmproj = pathOf m.mmproj; } // lib.optionalAttrs (m.mtp != null) { mtp = pathOf m.mtp; }
       ) cfg.models;
     }
 

@@ -45,6 +45,13 @@ let
           rev = z \"b\";
           gguf = { file = \"sub/example-text.Q8_0.gguf\"; sha256 = z \"4\"; };
         };
+        \"example-mtp.Q6_K\" = {
+          repo = \"example/example-mtp-GGUF\";
+          rev = z \"c\";
+          gguf = { file = \"example-mtp.Q6_K.gguf\"; sha256 = z \"5\"; };
+          mtp = { file = \"example-mtp.mtp-Q8_0.gguf\"; sha256 = z \"6\"; };
+          llama-cpp.settings = { spec-type = \"draft-mtp\"; };
+        };
       };
     };
   };
@@ -89,8 +96,10 @@ ok("[*]\nc = 16384\nflash-attn = on\njinja = true\n" in p, "global settings rend
 ok("[example-vl.Q4_K_M]\nalias = vl-q4,vision\nmmproj = " + d + "example-vl.mmproj-Q8_0.gguf\nmodel = " + d + "example-vl.Q4_K_M.gguf\n" in p, "vision model: model, mmproj, comma-joined aliases")
 ok("[example-vl.Q8_0]\nc = 32768\n" in p and "n-cpu-moe = 8\n" in p, "neutral context and per-model llama-cpp settings")
 ok("[example-text.Q8_0]\nmodel = " + d + "example-text.Q8_0.gguf\n\n" in p, "text model: no mmproj, subdir file linked by basename")
+ok("[example-mtp.Q6_K]\nmodel = " + d + "example-mtp.Q6_K.gguf\nspec-draft-model = " + d + "example-mtp.mtp-Q8_0.gguf\nspec-type = draft-mtp\n" in p, "mtp model: draft head routes to spec-draft-model, settings render")
 dl = r["downloads"]
-ok(sorted(dl) == sorted(["example-vl.Q4_K_M.gguf", "example-vl.Q8_0.gguf", "example-vl.mmproj-Q8_0.gguf", "example-text.Q8_0.gguf"]), "one pin per distinct file (shared projector pinned once)")
+ok(dl["example-mtp.mtp-Q8_0.gguf"]["urls"] == "https://huggingface.co/example/example-mtp-GGUF/resolve/" + "c"*64 + "/example-mtp.mtp-Q8_0.gguf", "mtp pin fetched at the parent model rev")
+ok(sorted(dl) == sorted(["example-vl.Q4_K_M.gguf", "example-vl.Q8_0.gguf", "example-vl.mmproj-Q8_0.gguf", "example-text.Q8_0.gguf", "example-mtp.Q6_K.gguf", "example-mtp.mtp-Q8_0.gguf"]), "one pin per distinct file (shared projector pinned once)")
 ok(dl["example-text.Q8_0.gguf"]["dest"] == "models/example-text.Q8_0.gguf", "dest is models/<basename>")
 ok(dl["example-text.Q8_0.gguf"]["urls"] == "https://huggingface.co/example/example-text-GGUF/resolve/" + "b"*64 + "/sub/example-text.Q8_0.gguf", "hf resolve URL keeps the repo path and rev")
 ok(sorted(r["units"]) == ["llm-models-fetch", "llm-models-install"], "model-pins units (no verify without a schedule)")
@@ -99,6 +108,7 @@ ok("tmp.mount" in r["llamaAfter"], "llama-cpp after the mounts")
 ok("tmp.mount" in r["llamaRequires"], "llama-cpp requires the mounts")
 ok(r["llamaUser"] is True, "llama-cpp keeps DynamicUser")
 ok(r["paths"]["example-vl.Q8_0"] == {"gguf": d + "example-vl.Q8_0.gguf", "mmproj": d + "example-vl.mmproj-Q8_0.gguf"}, "modelPaths resolved")
+ok(r["paths"]["example-mtp.Q6_K"] == {"gguf": d + "example-mtp.Q6_K.gguf", "mtp": d + "example-mtp.mtp-Q8_0.gguf"}, "modelPaths carry the draft head")
 ok({"d /tmp/llm-eval 0755 llm llm - -", "d /tmp/llm-eval/models 0755 llm llm - -"} <= set(r["tmpfiles"]), "dataDir and link dir owned by the pin user")
 ok(r["userCreated"], "default pin user created")
 ok(r["failedGood"] == [], "valid config: no failed assertions")

@@ -1,7 +1,7 @@
 # cfg.llm.* — the whole option surface.
 #
 # A model is defined once, provider-neutrally: where its files come
-# from (source/repo/rev + gguf/mmproj pins) and how clients address it
+# from (source/repo/rev + gguf/mmproj/mtp pins) and how clients address it
 # (its attribute name, aliases), plus neutral serving hints (context).
 # Provider-specific knobs live under the provider's own key, per model
 # (models.<name>.llama-cpp) and globally (llama-cpp), so adding a
@@ -130,6 +130,11 @@ in
               type = types.nullOr fileType;
               default = null;
               description = "Vision projector file, for vision-capable models.";
+            };
+            mtp = mkOption {
+              type = types.nullOr fileType;
+              default = null;
+              description = "Speculative-decoding draft head (MTP) file, for models that ship one.";
             };
             aliases = mkOption {
               type = types.listOf types.str;

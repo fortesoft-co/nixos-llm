@@ -36,6 +36,7 @@ let
     section name (
       { model = paths.gguf; }
       // lib.optionalAttrs (paths ? mmproj) { inherit (paths) mmproj; }
+      // lib.optionalAttrs (paths ? mtp) { spec-draft-model = paths.mtp; }
       // lib.optionalAttrs (m.aliases != [ ]) { alias = lib.concatStringsSep "," m.aliases; }
       // lib.optionalAttrs (m.context != null) { c = m.context; }
       // m.llama-cpp.settings
