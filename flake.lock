@@ -42,11 +42,11 @@
         "civitai-cli": "civitai-cli"
       },
       "locked": {
-        "lastModified": 1794742775,
-        "narHash": "sha256-IdUYCFi/orjylydQKOvC2l/kUpLNPeGmOQHOIwW/5NY=",
+        "lastModified": 1797068527,
+        "narHash": "sha256-3hx1xIpUi4iy6+TjaztFqwQZCrZDcmlX9hR6NBhqQTY=",
         "owner": "fortesoft-co",
         "repo": "nixos-model-pins",
-        "rev": "07f69e4fb8c20c382b942dce33bc5df9a66a8a17",
+        "rev": "ad8f2167f1bca9259b2a8698a8e440fe7227ffe3",
         "type": "github"
       },
       "original": {
