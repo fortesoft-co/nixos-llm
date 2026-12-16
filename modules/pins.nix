@@ -16,13 +16,11 @@ let
   cfg = config.cfg.llm;
   linkDir = "models";
 
-  # Route names and aliases: anything a router section name and the
-  # comma-separated alias list can carry verbatim.
-  nameOk = n: builtins.match "[^],;#=[:space:][]+" n != null;
-
   filesOf =
     m:
-    [ m.gguf ] ++ lib.optional (m.mmproj != null) m.mmproj ++ lib.optional (m.mtp != null) m.mtp;
+    m.files.weights
+    ++ lib.optional (m.files.projector != null) m.files.projector
+    ++ lib.optional (m.files.draft != null) m.files.draft;
 
   rows = lib.concatLists (
     lib.mapAttrsToList (
@@ -60,16 +58,33 @@ let
 
   pathOf = f: "${cfg.dataDir}/${linkDir}/${baseNameOf f.file}";
 
-  routeNames = lib.attrNames cfg.models ++ lib.concatMap (m: m.aliases) (lib.attrValues cfg.models);
+  # Every name a model is served under, across providers: its attribute
+  # name and any provider-native extra names.
+  routeNames =
+    lib.attrNames cfg.models ++ lib.concatMap (m: m.llama-cpp.aliases) (lib.attrValues cfg.models);
+  # Options under a provider's key are that provider's: set on a model
+  # another provider serves, they would be silently ignored.
+  foreign = lib.attrNames (
+    lib.filterAttrs (
+      _: m:
+      (m.provider != "llama-cpp" && (m.llama-cpp.aliases != [ ] || m.llama-cpp.settings != { }))
+      || (m.provider != "basalt" && m.basalt.settings != { })
+    ) cfg.models
+  );
+
   dupRoutes = lib.unique (lib.filter (n: lib.count (x: x == n) routeNames > 1) routeNames);
-  badNames = lib.filter (n: !nameOk n) routeNames;
   badBases = lib.filter (b: lib.hasPrefix "." b || b == "") (lib.attrNames byBase);
 in
 {
   config = lib.mkMerge [
     {
       cfg.llm.modelPaths = lib.mapAttrs (
-        _: m: { gguf = pathOf m.gguf; } // lib.optionalAttrs (m.mmproj != null) { mmproj = pathOf m.mmproj; } // lib.optionalAttrs (m.mtp != null) { mtp = pathOf m.mtp; }
+        _: m:
+        {
+          weights = map pathOf m.files.weights;
+        }
+        // lib.optionalAttrs (m.files.projector != null) { projector = pathOf m.files.projector; }
+        // lib.optionalAttrs (m.files.draft != null) { draft = pathOf m.files.draft; }
       ) cfg.models;
     }
 
@@ -103,8 +118,8 @@ in
 
       assertions = [
         {
-          assertion = badNames == [ ];
-          message = "cfg.llm: model names and aliases must not contain whitespace or any of ] [ , ; # = (${lib.concatStringsSep ", " badNames})";
+          assertion = foreign == [ ];
+          message = "cfg.llm: these models set options under a provider key other than their own provider's, which would be ignored (${lib.concatStringsSep ", " foreign})";
         }
         {
           assertion = dupRoutes == [ ];

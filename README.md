@@ -1,12 +1,15 @@
 # nixos-llm
 
 Declaratively pinned LLM models for NixOS. Define each model once —
-its GGUF weights and, for vision models, its projector, pinned to an
-exact Hugging Face revision and sha256 — and nixos-llm downloads,
-verifies and places the files at boot (through
+its weights and, where it has them, its vision projector and draft
+head, pinned to an exact Hugging Face revision and sha256 — and
+nixos-llm downloads, verifies and places the files at boot (through
 [nixos-model-pins](https://github.com/fortesoft-co/nixos-model-pins))
-and serves them through llama.cpp's `llama-server` in router mode:
-one endpoint, models loaded on demand.
+and serves them through the model's provider: llama.cpp's
+`llama-server` in router mode, or
+[Basalt](https://github.com/jesdga95/basalt) (through
+[nixos-basalt](https://github.com/fortesoft-co/nixos-basalt)). Both
+load models on demand.
 
 ## Usage
 
@@ -24,11 +27,23 @@ one endpoint, models loaded on demand.
     models."example-7b.Q4_K_M" = {
       repo = "example/example-7b-GGUF";
       rev = "<full commit hash>";
-      gguf = { file = "example-7b.Q4_K_M.gguf"; sha256 = "<64 hex>"; };
-      mmproj = { file = "example-7b.mmproj-Q8_0.gguf"; sha256 = "<64 hex>"; }; # vision only
-      aliases = [ "example" ];
+      files = {
+        weights = { file = "example-7b.Q4_K_M.gguf"; sha256 = "<64 hex>"; };
+        projector = { file = "example-7b.mmproj-Q8_0.gguf"; sha256 = "<64 hex>"; }; # vision only
+        draft = { type = "mtp"; file = "example-7b.mtp-Q8_0.gguf"; sha256 = "<64 hex>"; }; # optional
+      };
       context = 32768;
+      llama-cpp.aliases = [ "example" ];
       llama-cpp.settings = { n-cpu-moe = 8; };
+    };
+
+    models."example-moe" = {
+      provider = "basalt";
+      repo = "example/example-moe-Basalt";
+      rev = "<full commit hash>";
+      files.weights = { file = "example-moe-NVFP4.basalt"; sha256 = "<64 hex>"; };
+      context = 262144;
+      basalt.settings = { kv = "int8"; };
     };
 
     # every model inherits these (the router preset's [*] section)
@@ -40,16 +55,29 @@ one endpoint, models loaded on demand.
     };
   };
 
-  # server-wide settings stay on the native module
+  # server-wide settings stay on the native modules
   services.llama-cpp = {
     openFirewall = true;
     settings = { host = "0.0.0.0"; port = 8081; models-max = 2; };
   };
+  services.basalt.settings.server.port = 8082;
 }
 ```
 
-Clients request a model by its attribute name or any alias, on
-llama-server's OpenAI-compatible API (`/v1/chat/completions`).
+Clients request a model by its attribute name, which every provider
+serves, on the provider's OpenAI-compatible API
+(`/v1/chat/completions`). llama.cpp models also answer to their
+`llama-cpp.aliases`. Names are unique across all models and providers.
+
+## Files
+
+Files are pinned by role; the provider decides their format.
+
+| role | llama-cpp | basalt |
+|---|---|---|
+| `weights` (one file, or a list of split parts, part 1 first) | GGUF | `.basalt` pack |
+| `projector` | the mmproj | refused (the pack carries it) |
+| `draft` (`type` = `mtp`, `dflash2`, `eagle3`, ...) | `spec-draft-model`, `spec-type = draft-<type>` | refused (the pack carries its drafters) |
 
 ## How it works
 
@@ -59,12 +87,23 @@ llama-server's OpenAI-compatible API (`/v1/chat/completions`).
   `llm-models-fetch`, `llm-models-install` and, with `verifySchedule`
   set, `llm-models-verify`; `llama-cpp.service` starts only after the
   files are in place.
-- **Serving.** The llama.cpp provider renders a models preset (INI)
-  and points `services.llama-cpp` at it. llama-server keeps its
-  default sandboxed `DynamicUser`: pinned files are world-readable.
-- **Providers.** Model definitions are provider-neutral;
-  provider-specific settings live under the provider's key. llama.cpp
-  is the only provider so far.
+- **Serving.** Each model names its `provider` (default
+  `llama-cpp`); a provider is enabled when a model uses it. The
+  llama.cpp provider renders a models preset (INI) and points
+  `services.llama-cpp` at it. The basalt provider fills
+  `services.basalt.settings`: one `models` entry per model, served
+  under its attribute name (Basalt has no extra names), and
+  `cfg.llm.basalt.settings` as the `engine` block. Both services keep
+  their sandboxed `DynamicUser`: pinned files are world-readable.
+- **Providers.** Anything only a provider supports lives under its
+  key — per model (`llama-cpp.aliases`, `llama-cpp.settings`,
+  `basalt.settings`) and globally — so an option's place says which
+  providers support it. Setting one on a model another provider
+  serves is an error. `llama-cpp.settings` and `basalt.settings` are
+  passed through as written, never interpreted; `alias` in
+  `llama-cpp.settings` is refused in favour of `llama-cpp.aliases`.
+  Server-wide settings (host, port, firewall) stay on the provider's
+  own service.
 
 ## Options
 
@@ -76,9 +115,9 @@ llama-server's OpenAI-compatible API (`/v1/chat/completions`).
 | `requiresMounts` | `[ ]` | mount units dataDir lives on |
 | `verifySchedule` | `null` | systemd calendar for the full re-hash |
 | `huggingfaceTokenFile` | `null` | only for gated repositories |
-| `providers` | `[ "llama-cpp" ]` | |
-| `models.<name>` | | `source`, `repo`, `rev`, `gguf`, `mmproj`, `aliases`, `context`, `llama-cpp.settings` |
-| `llama-cpp.settings` | `{ }` | settings every model inherits |
+| `models.<name>` | | `provider`, `source`, `repo`, `rev`, `files.{weights,projector,draft}`, `context`, `llama-cpp.aliases`, `llama-cpp.settings`, `basalt.settings` |
+| `llama-cpp.settings` | `{ }` | settings every llama-cpp model inherits |
+| `basalt.settings` | `{ }` | Basalt's `engine` block |
 | `modelPaths` | read-only | resolved file paths per model |
 
 ## Security

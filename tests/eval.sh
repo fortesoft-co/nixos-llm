@@ -1,8 +1,9 @@
 #!/usr/bin/env sh
 # Eval harness: renders placeholder models through a real nixosSystem
 # and checks the option surface end to end — the model-pins instance
-# (one pin per distinct file), the generated llama.cpp router preset,
-# unit wiring, and the assertions (including configs that must fail).
+# (one pin per distinct file), the generated llama.cpp router preset and
+# Basalt config, unit wiring, and the assertions (including configs that
+# must fail).
 # Override the nixpkgs with NIXPKGS (a flake ref). The flake only sees
 # tracked files: `git add` new ones first.
 set -eu
@@ -24,33 +25,50 @@ let
       dataDir = \"/tmp/llm-eval\";
       requiresMounts = [ \"tmp.mount\" ];
       llama-cpp.settings = { flash-attn = \"on\"; jinja = true; c = 16384; };
+      basalt.settings = { idle-sleep = 300; };
       models = {
         \"example-vl.Q4_K_M\" = {
           repo = \"example/example-vl-GGUF\";
           rev = z \"a\";
-          gguf = { file = \"example-vl.Q4_K_M.gguf\"; sha256 = z \"1\"; };
-          mmproj = { file = \"example-vl.mmproj-Q8_0.gguf\"; sha256 = z \"2\"; };
-          aliases = [ \"vl-q4\" \"vision\" ];
+          files.weights = { file = \"example-vl.Q4_K_M.gguf\"; sha256 = z \"1\"; };
+          files.projector = { file = \"example-vl.mmproj-Q8_0.gguf\"; sha256 = z \"2\"; };
+          llama-cpp.aliases = [ \"vl-q4\" \"vision\" ];
         };
         \"example-vl.Q8_0\" = {
           repo = \"example/example-vl-GGUF\";
           rev = z \"a\";
-          gguf = { file = \"example-vl.Q8_0.gguf\"; sha256 = z \"3\"; };
-          mmproj = { file = \"example-vl.mmproj-Q8_0.gguf\"; sha256 = z \"2\"; };
+          files.weights = { file = \"example-vl.Q8_0.gguf\"; sha256 = z \"3\"; };
+          files.projector = { file = \"example-vl.mmproj-Q8_0.gguf\"; sha256 = z \"2\"; };
           context = 32768;
           llama-cpp.settings = { n-cpu-moe = 8; };
         };
         \"example-text.Q8_0\" = {
           repo = \"example/example-text-GGUF\";
           rev = z \"b\";
-          gguf = { file = \"sub/example-text.Q8_0.gguf\"; sha256 = z \"4\"; };
+          files.weights = { file = \"sub/example-text.Q8_0.gguf\"; sha256 = z \"4\"; };
         };
         \"example-mtp.Q6_K\" = {
           repo = \"example/example-mtp-GGUF\";
           rev = z \"c\";
-          gguf = { file = \"example-mtp.Q6_K.gguf\"; sha256 = z \"5\"; };
-          mtp = { file = \"example-mtp.mtp-Q8_0.gguf\"; sha256 = z \"6\"; };
-          llama-cpp.settings = { spec-type = \"draft-mtp\"; };
+          files.weights = { file = \"example-mtp.Q6_K.gguf\"; sha256 = z \"5\"; };
+          files.draft = { type = \"mtp\"; file = \"example-mtp.mtp-Q8_0.gguf\"; sha256 = z \"6\"; };
+          llama-cpp.settings = { spec-draft-n-max = 2; };
+        };
+        \"example-split.Q4_K_M\" = {
+          repo = \"example/example-split-GGUF\";
+          rev = z \"d\";
+          files.weights = [
+            { file = \"example-split.Q4_K_M-00001-of-00002.gguf\"; sha256 = z \"7\"; }
+            { file = \"example-split.Q4_K_M-00002-of-00002.gguf\"; sha256 = z \"8\"; }
+          ];
+        };
+        \"example-pack\" = {
+          provider = \"basalt\";
+          repo = \"example/example-Basalt\";
+          rev = z \"e\";
+          files.weights = { file = \"example-NVFP4.basalt\"; sha256 = z \"a\"; };
+          context = 65536;
+          basalt.settings = { kv = \"int8\"; ple-io = \"ram\"; };
         };
       };
     };
@@ -71,13 +89,28 @@ in {
   installRequiredBy = svc.llm-models-install.requiredBy;
   llamaRequires = svc.llama-cpp.requires;
   llamaUser = svc.llama-cpp.serviceConfig.DynamicUser;
+  basalt = good.services.basalt.settings;
+  basaltEnabled = good.services.basalt.enable;
+  basaltAfter = svc.basalt.after;
+  basaltRequires = svc.basalt.requires;
+  noBasalt = (sysOf { cfg.llm.models.\"example-pack\" = np.lib.mkForce { provider = \"llama-cpp\"; repo = \"x/y\"; rev = z \"f\"; files.weights = { file = \"y.gguf\"; sha256 = z \"b\"; }; }; }).config.services.basalt.enable;
   paths = good.cfg.llm.modelPaths;
   tmpfiles = builtins.filter (r: builtins.match \".*llm-eval.*\" r != null) good.systemd.tmpfiles.rules;
   userCreated = good.users.users ? llm;
   failedGood = failed (sysOf { });
-  failedDupAlias = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".aliases = [ \"vision\" ]; });
-  failedConflict = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".mmproj = { file = \"example-vl.mmproj-Q8_0.gguf\"; sha256 = z \"9\"; }; });
-  failedBadName = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".aliases = [ \"has space\" ]; });
+  failedDupAlias = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".llama-cpp.aliases = [ \"vision\" ]; });
+  failedConflict = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".files.projector = { file = \"example-vl.mmproj-Q8_0.gguf\"; sha256 = z \"9\"; }; });
+  failedNotGguf = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".files.weights = np.lib.mkForce { file = \"x.basalt\"; sha256 = z \"9\"; }; });
+  failedDraftType = failed (sysOf { cfg.llm.models.\"example-mtp.Q6_K\".files.draft.type = np.lib.mkForce \"bogus\"; });
+  failedAliasSetting = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".llama-cpp.settings.alias = \"sneaky\"; });
+  failedAliasGlobal = failed (sysOf { cfg.llm.llama-cpp.settings.alias = \"sneaky\"; });
+  failedForeignAliases = failed (sysOf { cfg.llm.models.\"example-pack\".llama-cpp.aliases = [ \"pack\" ]; });
+  failedForeignSettings = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".basalt.settings.kv = \"int8\"; });
+  dupAcross = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".llama-cpp.aliases = [ \"example-pack\" ]; });
+  failedPackDraft = failed (sysOf { cfg.llm.models.\"example-pack\".files.draft = { type = \"mtp\"; file = \"d.gguf\"; sha256 = z \"9\"; }; });
+  failedNotPack = failed (sysOf { cfg.llm.models.\"example-pack\".files.weights = np.lib.mkForce { file = \"x.gguf\"; sha256 = z \"9\"; }; });
+  failedBasaltBadName = failed (sysOf { cfg.llm.models.\"example pack\" = { provider = \"basalt\"; repo = \"x/y\"; rev = z \"f\"; files.weights = { file = \"y.basalt\"; sha256 = z \"b\"; }; }; });
+  failedBadName = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".llama-cpp.aliases = [ \"has space\" ]; });
   failedRouterOff = failed (sysOf { services.llama-cpp.settings.model = \"/x.gguf\"; });
 }")
 
@@ -96,10 +129,18 @@ ok("[*]\nc = 16384\nflash-attn = on\njinja = true\n" in p, "global settings rend
 ok("[example-vl.Q4_K_M]\nalias = vl-q4,vision\nmmproj = " + d + "example-vl.mmproj-Q8_0.gguf\nmodel = " + d + "example-vl.Q4_K_M.gguf\n" in p, "vision model: model, mmproj, comma-joined aliases")
 ok("[example-vl.Q8_0]\nc = 32768\n" in p and "n-cpu-moe = 8\n" in p, "neutral context and per-model llama-cpp settings")
 ok("[example-text.Q8_0]\nmodel = " + d + "example-text.Q8_0.gguf\n\n" in p, "text model: no mmproj, subdir file linked by basename")
-ok("[example-mtp.Q6_K]\nmodel = " + d + "example-mtp.Q6_K.gguf\nspec-draft-model = " + d + "example-mtp.mtp-Q8_0.gguf\nspec-type = draft-mtp\n" in p, "mtp model: draft head routes to spec-draft-model, settings render")
+ok("[example-mtp.Q6_K]\nmodel = " + d + "example-mtp.Q6_K.gguf\nspec-draft-model = " + d + "example-mtp.mtp-Q8_0.gguf\nspec-draft-n-max = 2\nspec-type = draft-mtp\n" in p, "mtp model: draft head routes to spec-draft-model with spec-type from its type")
+ok("[example-split.Q4_K_M]\nmodel = " + d + "example-split.Q4_K_M-00001-of-00002.gguf\n\n" in p, "split weights: router gets part 1")
+ok("example-pack" not in p, "basalt models stay out of the llama.cpp preset")
+b = r["basalt"]
+ok(b["models"] == [{"model": d + "example-NVFP4.basalt", "alias": "example-pack", "max-context": 65536, "kv": "int8", "ple-io": "ram"}], "basalt entry: pack path, alias, context, per-model settings")
+ok(b["engine"] == {"idle-sleep": 300}, "basalt engine block from cfg.llm.basalt.settings")
+ok(r["basaltEnabled"] is True and r["noBasalt"] is False, "basalt enabled only when a model uses it")
+ok("basalt.service" in r["installBefore"] and "basalt.service" in r["installRequiredBy"], "install pass runs before basalt and is required by it")
+ok("tmp.mount" in r["basaltAfter"] and "tmp.mount" in r["basaltRequires"], "basalt after and requires the mounts")
 dl = r["downloads"]
 ok(dl["example-mtp.mtp-Q8_0.gguf"]["urls"] == "https://huggingface.co/example/example-mtp-GGUF/resolve/" + "c"*64 + "/example-mtp.mtp-Q8_0.gguf", "mtp pin fetched at the parent model rev")
-ok(sorted(dl) == sorted(["example-vl.Q4_K_M.gguf", "example-vl.Q8_0.gguf", "example-vl.mmproj-Q8_0.gguf", "example-text.Q8_0.gguf", "example-mtp.Q6_K.gguf", "example-mtp.mtp-Q8_0.gguf"]), "one pin per distinct file (shared projector pinned once)")
+ok(sorted(dl) == sorted(["example-vl.Q4_K_M.gguf", "example-vl.Q8_0.gguf", "example-vl.mmproj-Q8_0.gguf", "example-text.Q8_0.gguf", "example-mtp.Q6_K.gguf", "example-mtp.mtp-Q8_0.gguf", "example-split.Q4_K_M-00001-of-00002.gguf", "example-split.Q4_K_M-00002-of-00002.gguf", "example-NVFP4.basalt"]), "one pin per distinct file (shared projector pinned once, every split part)")
 ok(dl["example-text.Q8_0.gguf"]["dest"] == "models/example-text.Q8_0.gguf", "dest is models/<basename>")
 ok(dl["example-text.Q8_0.gguf"]["urls"] == "https://huggingface.co/example/example-text-GGUF/resolve/" + "b"*64 + "/sub/example-text.Q8_0.gguf", "hf resolve URL keeps the repo path and rev")
 ok(sorted(r["units"]) == ["llm-models-fetch", "llm-models-install"], "model-pins units (no verify without a schedule)")
@@ -107,14 +148,25 @@ ok("llama-cpp.service" in r["installBefore"] and "llama-cpp.service" in r["insta
 ok("tmp.mount" in r["llamaAfter"], "llama-cpp after the mounts")
 ok("tmp.mount" in r["llamaRequires"], "llama-cpp requires the mounts")
 ok(r["llamaUser"] is True, "llama-cpp keeps DynamicUser")
-ok(r["paths"]["example-vl.Q8_0"] == {"gguf": d + "example-vl.Q8_0.gguf", "mmproj": d + "example-vl.mmproj-Q8_0.gguf"}, "modelPaths resolved")
-ok(r["paths"]["example-mtp.Q6_K"] == {"gguf": d + "example-mtp.Q6_K.gguf", "mtp": d + "example-mtp.mtp-Q8_0.gguf"}, "modelPaths carry the draft head")
+ok(r["paths"]["example-vl.Q8_0"] == {"weights": [d + "example-vl.Q8_0.gguf"], "projector": d + "example-vl.mmproj-Q8_0.gguf"}, "modelPaths resolved")
+ok(r["paths"]["example-mtp.Q6_K"] == {"weights": [d + "example-mtp.Q6_K.gguf"], "draft": d + "example-mtp.mtp-Q8_0.gguf"}, "modelPaths carry the draft head")
+ok(r["paths"]["example-split.Q4_K_M"]["weights"] == [d + "example-split.Q4_K_M-00001-of-00002.gguf", d + "example-split.Q4_K_M-00002-of-00002.gguf"], "modelPaths list every split part in order")
 ok({"d /tmp/llm-eval 0755 llm llm - -", "d /tmp/llm-eval/models 0755 llm llm - -"} <= set(r["tmpfiles"]), "dataDir and link dir owned by the pin user")
 ok(r["userCreated"], "default pin user created")
 ok(r["failedGood"] == [], "valid config: no failed assertions")
 ok(any("unique" in m and "vision" in m for m in r["failedDupAlias"]), "duplicate alias rejected")
 ok(any("different bytes" in m for m in r["failedConflict"]), "conflicting file name rejected")
 ok(any("whitespace" in m for m in r["failedBadName"]), "invalid alias rejected")
+ok(any(".gguf files" in m for m in r["failedNotGguf"]), "non-GGUF weights rejected by llama-cpp")
+ok(any("draft type" in m and "bogus" not in m.split("(")[0] for m in r["failedDraftType"]), "unknown draft type rejected by llama-cpp")
+ok(any("llama-cpp.aliases, not `alias` in settings" in m and "example-text.Q8_0" in m for m in r["failedAliasSetting"]), "alias in per-model llama-cpp settings rejected")
+ok(any("llama-cpp.aliases, not `alias` in settings" in m for m in r["failedAliasGlobal"]), "alias in global llama-cpp settings rejected")
+ok(any("other than their own provider" in m and "example-pack" in m for m in r["failedForeignAliases"]), "llama-cpp aliases on a basalt model rejected")
+ok(any("other than their own provider" in m and "example-text.Q8_0" in m for m in r["failedForeignSettings"]), "basalt settings on a llama-cpp model rejected")
+ok(any("unique" in m and "example-pack" in m for m in r["dupAcross"]), "names unique across providers")
+ok(any("own drafters" in m for m in r["failedPackDraft"]), "basalt model with a separate draft rejected")
+ok(any(".basalt packs" in m for m in r["failedNotPack"]), "non-pack weights rejected by basalt")
+ok(r["failedBasaltBadName"] == [], "INI name rule applies to llama-cpp only")
 ok(any("settings.model must be unset" in m for m in r["failedRouterOff"]), "router-disabling model setting rejected")
 '
 echo

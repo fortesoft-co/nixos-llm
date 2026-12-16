@@ -6,5 +6,6 @@
     ./options.nix
     (import ./pins.nix modelPinsLib)
     ./providers/llama-cpp.nix
+    ./providers/basalt.nix
   ];
 }

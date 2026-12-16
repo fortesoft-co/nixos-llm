@@ -2,9 +2,9 @@
 
 Rules and instructions for agents and humans contributing to this
 repository: a NixOS module for declaratively pinned LLM models. Models
-are defined once, provider-neutrally; their files are pinned through
-nixos-model-pins, and each enabled provider (currently llama.cpp's
-router) is configured to serve them.
+are defined once; their files are pinned through nixos-model-pins,
+and the provider each model names (llama.cpp's router or Basalt) is
+configured to serve it.
 
 ## Content rules (hard — apply to every commit)
 
@@ -29,6 +29,7 @@ commit it, never reference it from tracked files.
 
 ```
 flake.nix                   nixosModules.llm: this module + nixos-model-pins
+                            + nixos-basalt's services.basalt
                             (its constructors are passed to modules/default.nix
                             directly — never via _module.args)
 modules/options.nix         cfg.llm.* — the whole option surface
@@ -36,32 +37,43 @@ modules/pins.nix            core: models → one model-pins instance ("llm",
                             units llm-models-fetch/-install/-verify), one
                             pin per distinct file at <dataDir>/models/<file>;
                             resolves cfg.llm.modelPaths; assertions
-modules/providers/*.nix     one module per provider; reads cfg.llm.models
-                            and cfg.llm.modelPaths, configures the
-                            provider's own NixOS service
+modules/providers/*.nix     one module per provider; serves the models
+                            naming it (cfg.llm.models, cfg.llm.modelPaths),
+                            configures the provider's own NixOS service
+                            and checks the files it is given
 tests/eval.sh               option surface, preset rendering, unit wiring,
                             and configs that must fail
 ```
 
 ## Golden rules
 
-1. **Models are provider-neutral.** A model definition says what the
-   model is (source, repo, rev, gguf/mmproj pins) and how clients
-   address it (its name, aliases), plus neutral hints (context).
-   Provider-specific settings live under the provider's key
-   (`models.<name>.<provider>`, `cfg.llm.<provider>`). Adding a
-   provider must never reshape existing model definitions.
-2. **Files are model-pins' job.** Downloading, verification, storage
+1. **Files by role, formats by provider.** A model definition says
+   what the model is (source, repo, rev, files.weights/projector/draft),
+   who serves it (provider), and how clients address it (its attribute
+   name, served by every provider), plus neutral hints (context). The
+   provider decides each role's format and checks it. A new provider
+   or draft kind is a new value, never a new option: adding one must
+   never reshape existing model definitions.
+2. **Provider-only options live under the provider's key.** If not
+   every provider supports it, it is not neutral: it goes under
+   `models.<name>.<provider>` (e.g. `llama-cpp.aliases`) or
+   `cfg.llm.<provider>`, never at the model's top level. Setting a
+   key on a model another provider serves is an error.
+3. **Settings are passthrough.** `<provider>.settings` is rendered as
+   written and never interpreted. Anything nixos-llm must reason about
+   (names, paths, context) is a typed option, and its raw settings
+   key is refused.
+4. **Files are model-pins' job.** Downloading, verification, storage
    and placement belong to nixos-model-pins; this repo only declares
    the instance. Store law and the manifest contract are documented
    there.
-3. **Providers use their native NixOS modules.** A provider sets the
+5. **Providers use their native NixOS modules.** A provider sets the
    options of its own service (e.g. services.llama-cpp) and leaves
    server-wide settings to the host; it never wraps them.
-4. **Never enable llama-server's built-in tools** (--tools, --agent):
+6. **Never enable llama-server's built-in tools** (--tools, --agent):
    they run shell commands, and the endpoint is typically
    network-facing and unauthenticated.
-5. **The flake only sees tracked files.** After creating any file the
+7. **The flake only sees tracked files.** After creating any file the
    eval must see: `git add` it first.
 
 ## Testing
