@@ -128,7 +128,7 @@ Files are pinned by role; the provider decides their format.
 | `llama-cpp.settings` | `{ }` | settings every llama-cpp model inherits |
 | `basalt.settings` | `{ }` | Basalt's `engine` block |
 | `router.enable` | `false` | |
-| `router.host` / `router.port` | `127.0.0.1` / `8090` | |
+| `router.host` / `router.port` | `127.0.0.1` / `8081` | providers keep their own ports; all must differ |
 | `router.openFirewall` | `false` | |
 | `router.apiKeyFile` | `null` | key clients send (bearer or `x-api-key`) |
 | `router.gpu` | `0` | nvidia-smi index of the shared GPU |

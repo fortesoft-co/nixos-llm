@@ -35,7 +35,6 @@ HTTP_TIMEOUT = 5  # control calls to providers
 STREAM_TIMEOUT = 900  # longest silence on a forwarded response
 SETTLE_SECONDS = 15  # how long a free is given to show up
 POLL = 0.5
-FIRST_GUESS_MIB = 8192  # need of a model nothing is known about
 RETRY_AFTER = "30"
 
 ROUTES = (
@@ -154,6 +153,17 @@ def flag_value(args, flag):
         if a.startswith(flag + "="):
             return a.split("=", 1)[1]
     return None
+
+
+def weights_mib(paths):
+    """Size of a model's weights on disk, in MiB (links followed)."""
+    total = 0
+    for p in paths:
+        try:
+            total += os.stat(p).st_size
+        except OSError as e:
+            log(f"cannot size {p}: {e}")
+    return -(-total // (1024 * 1024))
 
 
 # ── providers ──
@@ -309,6 +319,7 @@ class Model:
         self.priority = spec.get("priority", 0)
         self.when_same_weights = spec.get("whenSameWeights", "swap")
         self.weights_key = spec["weightsKey"]
+        self.weights_paths = spec["weightsPaths"]
         self.settings_hash = spec["settingsHash"]
         self.inflight = 0  # requests the router is forwarding (or holding a slot for)
         self.unloading = False
@@ -365,12 +376,8 @@ class Router:
         rec = self.learned.get(m.name)
         if rec and rec.get("settings") == m.settings_hash:
             return rec["mib"] + self.margin
-        same_provider = [
-            r["mib"]
-            for n, r in self.learned.items()
-            if n in self.models and self.models[n].provider is m.provider and r.get("settings") == self.models[n].settings_hash
-        ]
-        return (max(same_provider) if same_provider else FIRST_GUESS_MIB) + self.margin
+        # never loaded: the weights' size on disk (the pinned files)
+        return weights_mib(m.weights_paths) + self.margin
 
     # state
 

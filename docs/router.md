@@ -24,7 +24,7 @@ address.
 cfg.llm.router = {
   enable = false;
   host = "127.0.0.1";
-  port = 8090;
+  port = 8081;                 # providers keep their own; all must differ
   openFirewall = false;
   apiKeyFile = null;           # optional; clients send it as a bearer token
   marginMiB = 512;             # headroom on top of every load's need
@@ -42,7 +42,9 @@ models.<name>.router = {
 
 Providers keep their own bind addresses (`services.llama-cpp.settings`,
 `services.basalt.settings.server`); the router reads them. Whether a
-provider is also reachable directly is the host's choice.
+provider is also reachable directly is the host's choice. The router
+and the providers it fronts must use distinct ports (an eval-time
+check: nixpkgs' llama-cpp and nixos-basalt both default to 8080).
 
 `models.<name>.router.*` is the router's key, like `llama-cpp` or
 `basalt`: set while the router is off, it is an error (an option that
@@ -110,9 +112,10 @@ arriving while it is `loading` waits for the load.
 Before a request for a model that is not loaded:
 
 1. **Need.** `router.needMiB` if set; else the size this model took
-   on its last load (learned, below); else the largest learned size of
-   any model on the same provider, or 8192 MiB with no history at all.
-   Plus `marginMiB`.
+   on its last load (learned, below); else, never loaded, the size of
+   its weights on disk (its pinned files, from `modelPaths`: close for
+   a GGUF, above the card's share for a Basalt pack, whose n-gram table
+   stays in RAM). Plus `marginMiB`.
 2. **Variants.** With `whenSameWeights = "swap"`, every other loaded
    model pinning the same `files.weights` is freed first, idle or
    waited on, regardless of room: two copies of the same weights are

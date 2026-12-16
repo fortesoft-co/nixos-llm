@@ -275,8 +275,8 @@ in
       };
       port = mkOption {
         type = types.port;
-        default = 8090;
-        description = "Port the router listens on.";
+        default = 8081;
+        description = "Port the router listens on (the providers keep their own).";
       };
       openFirewall = mkOption {
         type = types.bool;

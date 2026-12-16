@@ -81,6 +81,7 @@ let
         whenSameWeights
         ;
       weightsKey = weightsKey m;
+      weightsPaths = cfg.modelPaths.${name}.weights;
       settingsHash = settingsHash m;
     }) cfg.models;
   };
@@ -96,6 +97,23 @@ let
   );
 
   routerSetWhileOff = lib.attrNames (lib.filterAttrs (_: m: m.router != defaults) cfg.models);
+
+  # the router and the providers it fronts each need their own port
+  ports = [
+    {
+      what = "cfg.llm.router.port";
+      port = rcfg.port;
+    }
+  ]
+  ++ lib.optional (lib.elem "llama-cpp" usedProviders) {
+    what = "services.llama-cpp.settings.port";
+    port = config.services.llama-cpp.settings.port;
+  }
+  ++ lib.optional (lib.elem "basalt" usedProviders) {
+    what = "services.basalt.settings.server.port";
+    port = config.services.basalt.settings.server.port;
+  };
+  clashing = lib.filter (p: lib.count (q: q.port == p.port) ports > 1) ports;
 in
 {
   config = lib.mkMerge [
@@ -151,6 +169,12 @@ in
       networking.firewall.allowedTCPPorts = lib.optional rcfg.openFirewall rcfg.port;
 
       assertions = [
+        {
+          assertion = clashing == [ ];
+          message = "cfg.llm: the router and its providers need distinct ports (${
+            lib.concatMapStringsSep ", " (p: "${p.what} = ${toString p.port}") clashing
+          })";
+        }
         {
           assertion = disagreeing == [ ];
           message = "cfg.llm: models pinning the same weights must agree on router.whenSameWeights (${lib.concatStringsSep ", " disagreeing})";

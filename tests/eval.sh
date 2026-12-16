@@ -135,6 +135,7 @@ in {
     cfg.llm.models.\"example-vl.Q4_K_M\".router.whenSameWeights = \"keep-all\";
     cfg.llm.models.\"example-vl.Q4_K_M-solo\" = { repo = \"example/example-vl-GGUF\"; rev = z \"a\"; files.weights = { file = \"example-vl.Q4_K_M.gguf\"; sha256 = z \"1\"; }; };
   });
+  failedPortClash = failed (sysOf { cfg.llm.router.enable = true; cfg.llm.router.port = 8080; });
   failedRouterAliasDup = failed (sysOf { cfg.llm.router.enable = true; cfg.llm.models.\"example-text.Q8_0\".router.aliases = [ \"vl-q4\" ]; });
   failedRouterOff = failed (sysOf { services.llama-cpp.settings.model = \"/x.gguf\"; });
 }")
@@ -209,6 +210,8 @@ ok(r["noRouterUnit"] is False, "no router unit while the router is off")
 ok(any("while cfg.llm.router is off" in m and "example-text.Q8_0" in m for m in r["failedRouterWhileOff"]), "router options while the router is off rejected")
 ok(any("must agree on router.whenSameWeights" in m for m in r["failedSameWeights"]), "models sharing weights must agree on whenSameWeights")
 ok(any("unique" in m and "vl-q4" in m for m in r["failedRouterAliasDup"]), "router aliases unique against every other name")
+ok(any("distinct ports" in m and "cfg.llm.router.port = 8080" in m and "services.llama-cpp.settings.port = 8080" in m and "services.basalt.settings.server.port = 8080" in m for m in r["failedPortClash"]), "router and provider ports must differ")
+ok(vl["weightsPaths"] == ["/tmp/llm-eval/models/example-vl.Q4_K_M.gguf"] and rc["models"]["example-split.Q4_K_M"]["weightsPaths"] == ["/tmp/llm-eval/models/example-split.Q4_K_M-00001-of-00002.gguf", "/tmp/llm-eval/models/example-split.Q4_K_M-00002-of-00002.gguf"], "router gets every weights path (split parts too)")
 '
 echo
 echo "EVAL TEST PASSED"

@@ -308,13 +308,23 @@ else:
 """)
     os.chmod(smi, 0o755)
 
-    llama = Llama({"a": 6000, "a-solo": 6000, "b": 6000, "c": 6000, "big": 9000, "d": 6000, "wide": 9000, "solo": 3000})
+    llama = Llama({"a": 6000, "a-solo": 6000, "b": 6000, "c": 6000, "big": 9000, "d": 6000, "wide": 9000, "solo": 3000, "huge": 2000})
     basalt = Basalt({"pack": 8000})
     lsrv, bsrv = serve(llama.handler()), serve(basalt.handler())
 
+    weights_dir = os.path.join(WORK, "weights")
+    os.makedirs(weights_dir)
+
+    def weights(key, mib):
+        path = os.path.join(weights_dir, key)
+        with open(path, "wb") as f:
+            f.truncate(mib * 1024 * 1024)  # sparse: the size without the bytes
+        return [path]
+
     def model(provider, key, **kw):
         spec = {"provider": provider, "names": kw.pop("names"), "needMiB": None, "onLoad": "make-room", "priority": 0,
-                "whenSameWeights": "swap", "weightsKey": key, "settingsHash": key + "-s"}
+                "whenSameWeights": "swap", "weightsKey": key, "settingsHash": key + "-s",
+                "weightsPaths": weights(key, kw.pop("diskMiB", 6000))}
         spec.update(kw)
         return spec
 
@@ -336,6 +346,8 @@ else:
             "d": model("llama-cpp", "wd", names=["d"], needMiB=6000, priority=5),
             "wide": model("llama-cpp", "ww", names=["wide"], needMiB=20000),
             "solo": model("llama-cpp", "ws", names=["solo"], needMiB=3000, onLoad="clear-all"),
+            # never loaded, no hint: its need is its weights' size on disk
+            "huge": model("llama-cpp", "wh", names=["huge"], diskMiB=30000),
         },
     }
     cfg_path = os.path.join(WORK, "router.json")
@@ -429,6 +441,11 @@ def run(port, llama, basalt, bsrv, cfg):
     code, doc, headers = chat(port, "big")
     ok(code == 503 and headers.get("Retry-After") and time.monotonic() - start >= 3.5, "no room within the timeout: 503 + Retry-After")
     ok(llama.models["big"]["status"] == "unloaded", "the timed-out model stays unloaded")
+
+    # first load without a hint: sized by its weights on disk (30000 MiB
+    # sparse file, more than the card), not by anything else
+    code, _, _ = chat(port, "huge")
+    ok(code == 503 and llama.models["huge"]["status"] == "unloaded", "never-loaded model: need from its weights on disk")
 
     # direct traffic: a request sent straight to the provider keeps its model
     chat(port, "b")
