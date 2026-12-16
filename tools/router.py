@@ -737,6 +737,14 @@ def make_handler(router, api_key):
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    # connections waiting to be accepted (the listen backlog): the stdlib's
+    # 5 refuses a burst of clients arriving at once, while every accepted
+    # one gets its own thread anyway
+    request_queue_size = 128
+    daemon_threads = True
+
+
 def main():
     ap = argparse.ArgumentParser(description="nixos-llm router")
     ap.add_argument("--config", required=True)
@@ -749,8 +757,7 @@ def main():
             api_key = f.read().strip()
     os.makedirs(cfg["stateDir"], exist_ok=True)
     router = Router(cfg)
-    server = ThreadingHTTPServer((cfg["host"], cfg["port"]), make_handler(router, api_key))
-    server.daemon_threads = True
+    server = Server((cfg["host"], cfg["port"]), make_handler(router, api_key))
     log(f"listening on {cfg['host']}:{cfg['port']} for {len(router.models)} models")
     server.serve_forever()
 

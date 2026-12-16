@@ -291,6 +291,38 @@ def chat(port, model, **kw):
     return call(port, "POST", "/v1/chat/completions", {"model": model, "messages": [], **kw})
 
 
+def burst(port, proc):
+    """A burst of clients while the router can't accept: the kernel queues
+    them up to the listen backlog, and every one is served once it can."""
+    import signal
+    import socket
+
+    proc.send_signal(signal.SIGSTOP)
+    socks, refused = [], 0
+    try:
+        for _ in range(64):
+            s = socket.socket()
+            s.settimeout(0.5)
+            try:
+                s.connect(("127.0.0.1", port))
+                s.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                socks.append(s)
+            except OSError:
+                refused += 1
+                s.close()
+    finally:
+        proc.send_signal(signal.SIGCONT)
+    served = 0
+    for s in socks:
+        s.settimeout(10)
+        try:
+            served += s.recv(64).startswith(b"HTTP/1.")
+        except OSError:
+            pass
+        s.close()
+    ok(refused == 0 and served == 64, f"a burst of 64 clients queues and is served ({served} served, {refused} refused)")
+
+
 def main():
     os.makedirs(PROC)
     write_gpu()
@@ -364,6 +396,7 @@ else:
             except OSError:
                 time.sleep(0.1)
         run(port, llama, basalt, bsrv, cfg)
+        burst(port, proc)
     finally:
         proc.terminate()
         proc.wait()
