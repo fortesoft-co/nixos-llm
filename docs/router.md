@@ -165,18 +165,21 @@ is discarded: the record keeps a hash of them.
 ## Control API (for outside brokers)
 
 ```
-GET  /router/status   { busy, heldMiB, models: [{ name, provider, state,
-                        busy, heldMiB, priority, lastUsed }] }
+GET  /router/status   { busy, heldMiB, models: [{ name, provider, unit,
+                        state, busy, heldMiB, priority, lastUsed }] }
 POST /router/free     { "mib": N }  →  { freedMiB, remainingMiB }
 ```
 
-`busy` is true while any model is busy or loading. `/router/free`
-frees idle models in eviction order until N MiB are gone or
-only busy ones are left; it never waits. It shares the per-model
-serialisation above, so a broker's free and the router's own load
-never cross. With the router on, an outside broker lists the router as
-one holder (a `nixos-llm` kind, or `custom` with these two calls) in
-place of entries for its providers.
+`busy` is true while any model is busy or loading. `unit` is the
+systemd unit of the model's provider, where its GPU memory lives (the
+router's own unit holds none). `/router/free` frees idle models in
+eviction order until N MiB are gone or only busy ones are left. It
+never waits on a busy model, only for each freed model's memory to
+leave the GPU (up to 15 s each). It shares the per-model serialisation
+above, so a broker's free and the router's own load never cross. With
+the router on, an outside broker lists the router as one holder in
+place of entries for its providers (nixos-gpu-broker's `nixos-llm`
+kind does).
 
 ## Failure
 

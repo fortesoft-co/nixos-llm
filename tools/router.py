@@ -558,6 +558,7 @@ class Router:
             rows.append({
                 "name": m.name,
                 "provider": m.provider.name,
+                "unit": m.provider.unit,
                 "state": s,
                 "busy": busy,
                 "heldMiB": held,

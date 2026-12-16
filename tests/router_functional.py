@@ -448,6 +448,8 @@ def run(port, llama, basalt, bsrv, cfg):
     code, status, _ = call(port, "GET", "/router/status")
     ok(code == 200 and status["busy"] is False and status["heldMiB"] == 6000 + 6000 + 8000,
        "/router/status: idle, memory held by the router's models")
+    ok({r["provider"]: r["unit"] for r in status["models"]} == {"llama-cpp": "llama-cpp.service", "basalt": "basalt.service"},
+       "/router/status: each model names its provider's unit")
 
     # busy is never freed: a slow stream on c while something needs room
     t = threading.Thread(target=lambda: chat(port, "c", delay=2.0))
