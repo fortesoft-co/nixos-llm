@@ -104,6 +104,15 @@ Files are pinned by role; the provider decides their format.
   `llama-cpp.settings` is refused in favour of `llama-cpp.aliases`.
   Server-wide settings (host, port, firewall) stay on the provider's
   own service.
+- **Router** (optional, `cfg.llm.router.enable`). One endpoint in
+  front of every provider (`llm-router.service`): requests go to the
+  provider serving the model they name, and a model that is not
+  loaded gets room on the GPU first, by freeing idle models of the
+  router's own providers. Models pinning the same weights are swapped,
+  never stacked, unless they say `router.whenSameWeights = "keep-all"`.
+  `/router/status` and `/router/free` let an outside broker treat the
+  router as one GPU holder. The providers stay reachable at their own
+  addresses. Behaviour in full: [docs/router.md](docs/router.md).
 
 ## Options
 
@@ -115,9 +124,16 @@ Files are pinned by role; the provider decides their format.
 | `requiresMounts` | `[ ]` | mount units dataDir lives on |
 | `verifySchedule` | `null` | systemd calendar for the full re-hash |
 | `huggingfaceTokenFile` | `null` | only for gated repositories |
-| `models.<name>` | | `provider`, `source`, `repo`, `rev`, `files.{weights,projector,draft}`, `context`, `llama-cpp.aliases`, `llama-cpp.settings`, `basalt.settings` |
+| `models.<name>` | | `provider`, `source`, `repo`, `rev`, `files.{weights,projector,draft}`, `context`, `llama-cpp.aliases`, `llama-cpp.settings`, `basalt.settings`, `router.{aliases,needMiB,onLoad,priority,whenSameWeights}` |
 | `llama-cpp.settings` | `{ }` | settings every llama-cpp model inherits |
 | `basalt.settings` | `{ }` | Basalt's `engine` block |
+| `router.enable` | `false` | |
+| `router.host` / `router.port` | `127.0.0.1` / `8090` | |
+| `router.openFirewall` | `false` | |
+| `router.apiKeyFile` | `null` | key clients send (bearer or `x-api-key`) |
+| `router.gpu` | `0` | nvidia-smi index of the shared GPU |
+| `router.marginMiB` | `512` | headroom on top of every load's need |
+| `router.loadTimeoutSeconds` | `300` | wait for room + load before a 503 |
 | `modelPaths` | read-only | resolved file paths per model |
 
 ## Security
@@ -129,7 +145,8 @@ any network-facing endpoint.
 ## Testing
 
 ```
-tests/eval.sh
+tests/eval.sh      option surface, rendering, unit wiring, configs that must fail
+tests/router.sh    the router against fake providers (no GPU, no root)
 ```
 
 ## License

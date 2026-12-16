@@ -41,8 +41,15 @@ modules/providers/*.nix     one module per provider; serves the models
                             naming it (cfg.llm.models, cfg.llm.modelPaths),
                             configures the provider's own NixOS service
                             and checks the files it is given
+modules/router.nix          the router: renders its config (names, room
+                            settings, weights keys, settings hashes) and
+                            runs tools/router.py as llm-router.service
+tools/router.py             the router (stdlib Python); docs/router.md is
+                            its behaviour contract — change both together
 tests/eval.sh               option surface, preset rendering, unit wiring,
                             and configs that must fail
+tests/router.sh             the router against fake providers, nvidia-smi
+                            and /proc (router_functional.py)
 ```
 
 ## Golden rules
@@ -79,7 +86,8 @@ tests/eval.sh               option surface, preset rendering, unit wiring,
 ## Testing
 
 ```
-tests/eval.sh    NIXPKGS=<flake ref> to pin the eval nixpkgs
+tests/eval.sh      NIXPKGS=<flake ref> to pin the eval nixpkgs
+tests/router.sh    hermetic; python3 on PATH
 ```
 
-It must pass before any host integration work.
+Both must pass before any host integration work.

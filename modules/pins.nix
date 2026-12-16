@@ -58,10 +58,11 @@ let
 
   pathOf = f: "${cfg.dataDir}/${linkDir}/${baseNameOf f.file}";
 
-  # Every name a model is served under, across providers: its attribute
-  # name and any provider-native extra names.
+  # Every name a model is served under, across providers and the
+  # router: its attribute name, provider-native and router names.
   routeNames =
-    lib.attrNames cfg.models ++ lib.concatMap (m: m.llama-cpp.aliases) (lib.attrValues cfg.models);
+    lib.attrNames cfg.models
+    ++ lib.concatMap (m: m.llama-cpp.aliases ++ m.router.aliases) (lib.attrValues cfg.models);
   # Options under a provider's key are that provider's: set on a model
   # another provider serves, they would be silently ignored.
   foreign = lib.attrNames (

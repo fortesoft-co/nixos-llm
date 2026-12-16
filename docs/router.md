@@ -1,8 +1,7 @@
 # Router design
 
-Status: design, not built. This document settles the router's
-behaviour before it is code; once built, it becomes the router's
-reference and the README links it.
+The router's behaviour contract: `tools/router.py` follows it, and
+changes to one go with the other.
 
 ## Purpose
 

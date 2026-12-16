@@ -193,6 +193,56 @@ in
               without the leading dashes, e.g. "n-cpu-moe"). Applied
               after the neutral fields, so they win.
             '';
+            router = {
+              aliases = mkOption {
+                type = types.listOf types.str;
+                default = [ ];
+                description = "Names only the router answers to for this model.";
+              };
+              needMiB = mkOption {
+                type = types.nullOr types.ints.positive;
+                default = null;
+                description = ''
+                  GPU memory the model needs once loaded, in MiB. null:
+                  learned from its last load (a guess before the first).
+                '';
+              };
+              onLoad = mkOption {
+                type = types.enum [
+                  "make-room"
+                  "clear-all"
+                ];
+                default = "make-room";
+                description = ''
+                  Before this model loads: free just enough idle models
+                  for it ("make-room"), or every other idle model
+                  ("clear-all"). Acts at load only.
+                '';
+              };
+              priority = mkOption {
+                type = types.int;
+                default = 0;
+                description = ''
+                  Eviction order: when room is needed, idle models with
+                  the lowest priority are freed first, then the least
+                  recently used. Busy models are never freed.
+                '';
+              };
+              whenSameWeights = mkOption {
+                type = types.enum [
+                  "swap"
+                  "keep-all"
+                ];
+                default = "swap";
+                description = ''
+                  When another model pins the same files.weights:
+                  "swap" unloads it before this one loads (two copies of
+                  the same weights are never kept); "keep-all" lets them
+                  stay loaded together. Models sharing weights must
+                  agree.
+                '';
+              };
+            };
             basalt.settings = settingsOption ''
               Fields of this model's entry in basalt_config.json's
               `models` list (e.g. "kv", "ple-io", "vision"). Applied
@@ -215,6 +265,51 @@ in
       `engine` block; a model's own value wins). Server-wide settings
       such as host and port belong in services.basalt.settings.server.
     '';
+
+    router = {
+      enable = lib.mkEnableOption "the router: one endpoint in front of every provider, which makes room on the GPU before a model loads (docs/router.md)";
+      host = mkOption {
+        type = types.str;
+        default = "127.0.0.1";
+        description = "Address the router listens on.";
+      };
+      port = mkOption {
+        type = types.port;
+        default = 8090;
+        description = "Port the router listens on.";
+      };
+      openFirewall = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Open the router's port in the firewall.";
+      };
+      apiKeyFile = mkOption {
+        type = types.nullOr types.path;
+        default = null;
+        description = ''
+          File holding the API key clients must send (as a bearer token
+          or x-api-key). Passed as a systemd credential.
+        '';
+      };
+      gpu = mkOption {
+        type = types.ints.unsigned;
+        default = 0;
+        description = "nvidia-smi index of the GPU the providers share.";
+      };
+      marginMiB = mkOption {
+        type = types.ints.unsigned;
+        default = 512;
+        description = "Headroom on top of every load's need, in MiB.";
+      };
+      loadTimeoutSeconds = mkOption {
+        type = types.ints.positive;
+        default = 300;
+        description = ''
+          How long a request for a model that is not loaded waits for
+          room and the load before it gets a 503.
+        '';
+      };
+    };
 
     modelPaths = mkOption {
       type = types.attrsOf (types.attrsOf (types.either types.str (types.listOf types.str)));

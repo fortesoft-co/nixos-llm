@@ -80,6 +80,18 @@ let
   failed = sys: map (a: a.message) (builtins.filter (a: !a.assertion) sys.config.assertions);
   good = (sysOf { }).config;
   svc = good.systemd.services;
+  routed = sysOf {
+    cfg.llm.router = { enable = true; port = 8099; };
+    services.basalt.settings.server = { host = \"0.0.0.0\"; port = 8082; };
+    cfg.llm.models.\"example-vl.Q4_K_M\".router = { aliases = [ \"vl\" ]; priority = 5; };
+    cfg.llm.models.\"example-vl.Q4_K_M-solo\" = {
+      repo = \"example/example-vl-GGUF\";
+      rev = z \"a\";
+      files.weights = { file = \"example-vl.Q4_K_M.gguf\"; sha256 = z \"1\"; };
+      context = 131072;
+      router = { needMiB = 20000; onLoad = \"clear-all\"; };
+    };
+  };
 in {
   preset = builtins.readFile good.services.llama-cpp.settings.models-preset;
   downloads = builtins.mapAttrs (_: d: { inherit (d) dest sha256; urls = builtins.head d.urls; }) good.cfg.model-pins.instances.llm.downloads;
@@ -111,6 +123,19 @@ in {
   failedNotPack = failed (sysOf { cfg.llm.models.\"example-pack\".files.weights = np.lib.mkForce { file = \"x.gguf\"; sha256 = z \"9\"; }; });
   failedBasaltBadName = failed (sysOf { cfg.llm.models.\"example pack\" = { provider = \"basalt\"; repo = \"x/y\"; rev = z \"f\"; files.weights = { file = \"y.basalt\"; sha256 = z \"b\"; }; }; });
   failedBadName = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".llama-cpp.aliases = [ \"has space\" ]; });
+  routerConf = let exec = routed.config.systemd.services.llm-router.serviceConfig.ExecStart; in
+    builtins.fromJSON (builtins.readFile (np.lib.last (np.lib.splitString \" \" exec)));
+  routerFailed = failed routed;
+  routerUser = routed.config.systemd.services.llm-router.serviceConfig.DynamicUser;
+  routerAfter = routed.config.systemd.services.llm-router.after;
+  noRouterUnit = good.systemd.services ? llm-router;
+  failedRouterWhileOff = failed (sysOf { cfg.llm.models.\"example-text.Q8_0\".router.priority = 3; });
+  failedSameWeights = failed (sysOf {
+    cfg.llm.router.enable = true;
+    cfg.llm.models.\"example-vl.Q4_K_M\".router.whenSameWeights = \"keep-all\";
+    cfg.llm.models.\"example-vl.Q4_K_M-solo\" = { repo = \"example/example-vl-GGUF\"; rev = z \"a\"; files.weights = { file = \"example-vl.Q4_K_M.gguf\"; sha256 = z \"1\"; }; };
+  });
+  failedRouterAliasDup = failed (sysOf { cfg.llm.router.enable = true; cfg.llm.models.\"example-text.Q8_0\".router.aliases = [ \"vl-q4\" ]; });
   failedRouterOff = failed (sysOf { services.llama-cpp.settings.model = \"/x.gguf\"; });
 }")
 
@@ -168,6 +193,22 @@ ok(any("own drafters" in m for m in r["failedPackDraft"]), "basalt model with a 
 ok(any(".basalt packs" in m for m in r["failedNotPack"]), "non-pack weights rejected by basalt")
 ok(r["failedBasaltBadName"] == [], "INI name rule applies to llama-cpp only")
 ok(any("settings.model must be unset" in m for m in r["failedRouterOff"]), "router-disabling model setting rejected")
+rc = r["routerConf"]
+ok(r["routerFailed"] == [], "router config: no failed assertions")
+ok(rc["host"] == "127.0.0.1" and rc["port"] == 8099 and rc["stateDir"] == "/var/lib/llm-router", "router listens where configured, state in its StateDirectory")
+ok(rc["providers"] == {"llama-cpp": {"url": "http://127.0.0.1:8080", "unit": "llama-cpp.service"}, "basalt": {"url": "http://127.0.0.1:8082", "unit": "basalt.service"}}, "provider addresses from their services, wildcard bind reached on loopback")
+vl = rc["models"]["example-vl.Q4_K_M"]
+ok(vl["names"] == ["example-vl.Q4_K_M", "vl-q4", "vision", "vl"] and vl["priority"] == 5 and vl["provider"] == "llama-cpp", "router names: attribute name, native aliases, router aliases")
+solo = rc["models"]["example-vl.Q4_K_M-solo"]
+ok(solo["weightsKey"] == vl["weightsKey"] and solo["weightsKey"] != rc["models"]["example-vl.Q8_0"]["weightsKey"], "models pinning the same weights share a weights key")
+ok(solo["settingsHash"] != vl["settingsHash"], "a different context gives a different settings hash")
+ok(solo["needMiB"] == 20000 and solo["onLoad"] == "clear-all" and solo["whenSameWeights"] == "swap", "per-model router settings rendered")
+ok(rc["models"]["example-pack"]["provider"] == "basalt", "basalt models routed too")
+ok(r["routerUser"] is True and "llama-cpp.service" in r["routerAfter"] and "basalt.service" in r["routerAfter"], "llm-router: DynamicUser, after its providers")
+ok(r["noRouterUnit"] is False, "no router unit while the router is off")
+ok(any("while cfg.llm.router is off" in m and "example-text.Q8_0" in m for m in r["failedRouterWhileOff"]), "router options while the router is off rejected")
+ok(any("must agree on router.whenSameWeights" in m for m in r["failedSameWeights"]), "models sharing weights must agree on whenSameWeights")
+ok(any("unique" in m and "vl-q4" in m for m in r["failedRouterAliasDup"]), "router aliases unique against every other name")
 '
 echo
 echo "EVAL TEST PASSED"

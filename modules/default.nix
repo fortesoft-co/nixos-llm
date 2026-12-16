@@ -7,5 +7,6 @@
     (import ./pins.nix modelPinsLib)
     ./providers/llama-cpp.nix
     ./providers/basalt.nix
+    ./router.nix
   ];
 }
