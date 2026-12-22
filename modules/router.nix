@@ -2,8 +2,10 @@
 # with a config rendered from cfg.llm — every model's names, provider,
 # room-making settings, a key for its weights (models pinning the same
 # weights share it) and a hash of what its size depends on (a learned
-# size from other settings is discarded). Provider addresses come from
-# their own services; a wildcard bind is reached on loopback.
+# size from other settings is discarded), and for llama-cpp models the
+# context one slot gets, which the router lists in /v1/models. Provider
+# addresses come from their own services; a wildcard bind is reached on
+# loopback.
 {
   config,
   lib,
@@ -59,6 +61,105 @@ let
       }
     );
 
+  # The context one llama-server slot gets, as llama.cpp sizes it from
+  # the preset (model section over [*]; a model's `context` is its `c`).
+  # Slots default to auto: 4 sharing one unified KV, each up to the whole
+  # window. Otherwise each slot gets its share, padded to 256 tokens;
+  # kv-unified-per-slot caps a slot and, without a `c`, sizes the window.
+  # null when the window is the GGUF's trained length (no `c`, or c = 0),
+  # which is unknown at eval. --fit can still trim it at load.
+  slotContext =
+    m:
+    let
+      s = m.llama-cpp.settings;
+      g = cfg.llama-cpp.settings;
+      num =
+        v:
+        if builtins.isInt v then
+          v
+        else if builtins.isString v && builtins.match "-?[0-9]+" v != null then
+          lib.toInt v
+        else
+          null;
+      flag =
+        v:
+        if
+          lib.elem v [
+            true
+            "true"
+            "on"
+            "1"
+          ]
+        then
+          true
+        else if
+          lib.elem v [
+            false
+            "false"
+            "off"
+            "0"
+          ]
+        then
+          false
+        else
+          null;
+      firstOf = lib.findFirst (v: v != null) null;
+      get =
+        conv: keys: attrs:
+        firstOf (map (k: conv (attrs.${k} or null)) keys);
+      # a no- flag set to true turns the option off
+      unifiedIn =
+        attrs:
+        firstOf [
+          (get flag [ "kv-unified" "kvu" ] attrs)
+          (lib.mapNullable (b: !b) (get flag [ "no-kv-unified" "no-kvu" ] attrs))
+        ];
+      inBoth =
+        conv: keys:
+        firstOf [
+          (get conv keys s)
+          (get conv keys g)
+        ];
+
+      ctx = firstOf [
+        (get num [ "c" "ctx-size" ] s)
+        m.context
+        (get num [ "c" "ctx-size" ] g)
+      ];
+      parallel = inBoth num [
+        "np"
+        "parallel"
+      ];
+      auto = parallel == null || parallel < 0;
+      slots = if auto then 4 else parallel;
+      unified =
+        auto
+        ||
+          firstOf [
+            (unifiedIn s)
+            (unifiedIn g)
+          ] == true;
+      cap = firstOf [
+        (inBoth num [ "kv-unified-per-slot" ])
+        0
+      ];
+      window =
+        if ctx == null then
+          (if cap > 0 then slots * cap else null)
+        else if ctx == 0 then
+          null
+        else
+          ctx;
+      pad = x: (x + 255) / 256 * 256;
+      seq = if unified then pad window else pad (pad window / slots);
+    in
+    if m.provider != "llama-cpp" || window == null then
+      null
+    else if cap > 0 then
+      lib.min seq cap
+    else
+      seq;
+
   routerConfig = {
     inherit (rcfg)
       host
@@ -83,6 +184,7 @@ let
       weightsKey = weightsKey m;
       weightsPaths = cfg.modelPaths.${name}.weights;
       settingsHash = settingsHash m;
+      slotContext = slotContext m;
     }) cfg.models;
   };
 

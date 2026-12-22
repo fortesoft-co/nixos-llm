@@ -62,7 +62,49 @@ All of them are unique across every model (one eval-time check, the
 existing one extended). A request's `model` field picks the model; an
 unknown name is a 404 with the list of known names, and no name is a
 400. `GET /v1/models` lists every model once, by attribute name, with
-`aliases` (native and router), `provider` and `state`.
+`aliases` (native and router), `provider` and `state`, and what is
+known of the model (below).
+
+### What `/v1/models` says of a model
+
+Clients size a conversation and offer image input from these, loaded
+or not:
+
+- `meta.n_ctx` and `context_length`: the context one request gets
+  (one slot's). `meta.n_ctx` is where a single-model llama-server
+  lists it, `context_length` where OpenRouter does; both carry the same
+  number.
+- `architecture.input_modalities` / `output_modalities`, as the
+  provider reports them.
+
+Each field comes from whichever source is right for the provider. A
+field with no answer is left out, never guessed:
+
+| provider | context | modalities |
+|---|---|---|
+| llama-cpp | the config, at eval: the preset's window split across its slots (below) | `GET /models` (`architecture`) |
+| basalt | `GET /v1/models` (`meta.n_ctx`) | `GET /v1/models` (`architecture`) |
+
+A llama-server router's own `context_length` is the GGUF's trained
+length, not the window it runs, so it is never passed on. The slot
+context follows llama.cpp's sizing: the model section's `c` (or
+`ctx-size`), else its `context`, else the `[*]` section's. Slots
+(`np`/`parallel`) default to auto: 4 sharing one unified KV, each up to
+the whole window. Otherwise each slot gets the window split by the slot
+count, padded to 256 tokens, unless `kv-unified` is on.
+`kv-unified-per-slot` caps a slot and, without a `c`, sizes the window
+(slots × cap). No `c`, or `c = 0`, is the trained length, unknown at
+eval: no context is listed. `--fit` can still trim a window at load;
+the listed one is the configured ceiling.
+
+Not offered, on purpose: llama-server's `status` field, `/props` and
+`/models/sse`. They are its own API, not OpenAI's, and `status` is what
+tells a llama.cpp-aware client (Zed) it faces a llama-server router,
+after which it asks `/props` of every loaded model and reads a failed
+answer as no tool support. Without them such a client treats the router
+as one llama-server and reads `meta.n_ctx` from the listing. The values
+are configuration, not runtime state, so there is nothing for an event
+stream to refresh.
 
 ## Routes
 

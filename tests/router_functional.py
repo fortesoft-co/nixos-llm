@@ -176,7 +176,10 @@ class Llama:
                 data = []
                 for n, m in fake.models.items():
                     args = ["llama-server", "--port", str(m["inst"].server_port) if m["inst"] else "0"]
-                    data.append({"id": n, "status": {"value": m["status"], "args": args}})
+                    # router mode: context_length is the trained length, never the window
+                    data.append({"id": n, "status": {"value": m["status"], "args": args}, "context_length": 1048576,
+                                 "architecture": {"input_modalities": ["text", "image"] if n == "a" else ["text"],
+                                                  "output_modalities": ["text"]}})
                 self.send_json(200, {"object": "list", "data": data})
 
             def do_POST(self):
@@ -231,7 +234,10 @@ class Basalt:
         class H(JsonHandler):
             def do_GET(self):
                 if self.path == "/v1/models":
-                    data = [{"id": n, "status": {"value": "loaded" if fake.loaded == n else "unloaded"}} for n in fake.sizes]
+                    data = [{"id": n, "status": {"value": "loaded" if fake.loaded == n else "unloaded"},
+                             "meta": {"n_ctx": 65536}, "context_length": 65536,
+                             "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]}}
+                            for n in fake.sizes]
                     return self.send_json(200, {"object": "list", "data": data})
                 if self.path == "/v1/status":
                     return self.send_json(200, {"activity": {"in_flight": fake.in_flight}, "loading": False, "asleep": False})
@@ -369,7 +375,7 @@ else:
             "basalt": {"url": f"http://127.0.0.1:{bsrv.server_port}", "unit": "basalt.service"},
         },
         "models": {
-            "a": model("llama-cpp", "wa", names=["a", "alpha", "router-a"], needMiB=6000),
+            "a": model("llama-cpp", "wa", names=["a", "alpha", "router-a"], needMiB=6000, slotContext=32768),
             "a-solo": model("llama-cpp", "wa", names=["a-solo"], needMiB=6000, settingsHash="wa-solo"),
             "b": model("llama-cpp", "wb", names=["b"], needMiB=6000),
             "c": model("llama-cpp", "wc", names=["c"]),
@@ -531,6 +537,19 @@ def run(port, llama, basalt, bsrv, cfg):
     ok(llama.models["b"]["status"] == "unloaded" and llama.models["d"]["status"] == "unloaded",
        "onLoad = clear-all: every other idle model freed first")
 
+    # what /v1/models says of each model's window and modalities
+    code, doc, _ = call(port, "GET", "/v1/models")
+    entries = {m["id"]: m for m in doc["data"]}
+    a, b, pack = entries["a"], entries["b"], entries["pack"]
+    ok(a["meta"] == {"n_ctx": 32768} and a["context_length"] == 32768,
+       "/v1/models: a llama-cpp model's window is its configured slot context, not the trained length")
+    ok("meta" not in b and "context_length" not in b, "/v1/models: no window listed when the config does not set one")
+    ok(a["architecture"]["input_modalities"] == ["text", "image"] and b["architecture"]["input_modalities"] == ["text"],
+       "/v1/models: modalities as the provider reports them")
+    ok(pack["meta"] == {"n_ctx": 65536} and pack["context_length"] == 65536 and "image" in pack["architecture"]["input_modalities"],
+       "/v1/models: a basalt model's window and modalities as Basalt reports them")
+    ok(all("status" not in m for m in doc["data"]), "/v1/models: no llama-server status field")
+
     # provider down
     bsrv.shutdown()
     bsrv.server_close()
@@ -539,6 +558,8 @@ def run(port, llama, basalt, bsrv, cfg):
     code, doc, _ = call(port, "GET", "/v1/models")
     states = {m["id"]: m["state"] for m in doc["data"]}
     ok(states["pack"] == "unavailable" and states["solo"] == "loaded", "/v1/models: per-model state, unavailable provider marked")
+    pack = next(m for m in doc["data"] if m["id"] == "pack")
+    ok("meta" not in pack and "architecture" not in pack, "/v1/models: an unreachable provider's models listed without a description")
 
 
 def cfg_port(cfg, provider):

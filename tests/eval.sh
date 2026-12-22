@@ -84,6 +84,12 @@ let
     cfg.llm.router = { enable = true; port = 8099; };
     services.basalt.settings.server = { host = \"0.0.0.0\"; port = 8082; };
     cfg.llm.models.\"example-vl.Q4_K_M\".router = { aliases = [ \"vl\" ]; priority = 5; };
+    # slot context cases: an even split, a padded split, a capped unified
+    # pool, the trained length
+    cfg.llm.models.\"example-text.Q8_0\".llama-cpp.settings = { np = 2; c = 65536; };
+    cfg.llm.models.\"example-mtp.Q6_K\".llama-cpp.settings = { np = 3; };
+    cfg.llm.models.\"example-split.Q4_K_M\".llama-cpp.settings = { np = 2; kv-unified = true; kv-unified-per-slot = 12288; };
+    cfg.llm.models.\"example-vl.Q4_K_M\".llama-cpp.settings = { c = 0; };
     cfg.llm.models.\"example-vl.Q4_K_M-solo\" = {
       repo = \"example/example-vl-GGUF\";
       rev = z \"a\";
@@ -205,6 +211,12 @@ ok(solo["weightsKey"] == vl["weightsKey"] and solo["weightsKey"] != rc["models"]
 ok(solo["settingsHash"] != vl["settingsHash"], "a different context gives a different settings hash")
 ok(solo["needMiB"] == 20000 and solo["onLoad"] == "clear-all" and solo["whenSameWeights"] == "swap", "per-model router settings rendered")
 ok(rc["models"]["example-pack"]["provider"] == "basalt", "basalt models routed too")
+sc = {n: m["slotContext"] for n, m in rc["models"].items()}
+ok(sc["example-vl.Q8_0"] == 32768 and sc["example-vl.Q4_K_M-solo"] == 131072, "slot context: the model context over the global c, auto slots share the whole window")
+ok(sc["example-text.Q8_0"] == 32768, "slot context: a per-model c split across np slots")
+ok(sc["example-mtp.Q6_K"] == 5632, "slot context: the global c split across np slots, padded to 256")
+ok(sc["example-split.Q4_K_M"] == 12288, "slot context: a unified pool capped by kv-unified-per-slot")
+ok(sc["example-vl.Q4_K_M"] is None and sc["example-pack"] is None, "slot context: none for the trained length (c = 0) or a basalt model")
 ok(r["routerUser"] is True and "llama-cpp.service" in r["routerAfter"] and "basalt.service" in r["routerAfter"], "llm-router: DynamicUser, after its providers")
 ok(r["noRouterUnit"] is False, "no router unit while the router is off")
 ok(any("while cfg.llm.router is off" in m and "example-text.Q8_0" in m for m in r["failedRouterWhileOff"]), "router options while the router is off rejected")

@@ -169,12 +169,33 @@ def weights_mib(paths):
 # ── providers ──
 #
 # state(): {model: "unloaded" | "loading" | "loaded" | "asleep"}; raises
-# Unavailable. busy(), unload(), load() and held() follow the table in
+# Unavailable. listing(): (state(), {model: description}) from the same
+# read, a description holding what the provider reports of a model's
+# context and modalities (see describe()). busy(), unload(), load() and held() follow the table in
 # docs/router.md ("Model state"). An unreadable busy state is busy.
+
+
+def describe(entry):
+    """What a provider's /v1/models entry says of the model: its context
+    (meta.n_ctx) and its modalities (architecture)."""
+    out = {}
+    meta = entry.get("meta")
+    n_ctx = meta.get("n_ctx") if isinstance(meta, dict) else None
+    if isinstance(n_ctx, int) and n_ctx > 0:
+        out["n_ctx"] = n_ctx
+    arch = entry.get("architecture")
+    if isinstance(arch, dict):
+        kept = {k: arch[k] for k in ("input_modalities", "output_modalities") if isinstance(arch.get(k), list)}
+        if kept:
+            out["architecture"] = kept
+    return out
 
 
 class Provider:
     one_at_a_time = False  # loading one model unloads the others
+
+    def state(self):
+        return self.listing()[0]
 
     def __init__(self, name, spec, gpu):
         self.name = name
@@ -187,21 +208,27 @@ class Provider:
 
 
 class LlamaCpp(Provider):
-    def _models(self):
+    def _entries(self):
         try:
             code, doc = http_json("GET", f"{self.url}/models")
         except OSError as e:
             raise Unavailable(f"llama-cpp: {e}") from e
         if code != 200 or not isinstance(doc, dict):
             raise Unavailable(f"llama-cpp: GET /models answered {code}")
-        return {m["id"]: (m.get("status") or {}) for m in doc.get("data", []) if "id" in m}
+        return {m["id"]: m for m in doc.get("data", []) if "id" in m}
 
-    def state(self):
-        out = {}
-        for model, st in self._models().items():
-            v = st.get("value")
-            out[model] = "unloaded" if v in (None, "unloaded", "failed") else ("loading" if v == "loading" else "loaded")
-        return out
+    def _models(self):
+        return {model: (e.get("status") or {}) for model, e in self._entries().items()}
+
+    def listing(self):
+        states, info = {}, {}
+        for model, e in self._entries().items():
+            v = (e.get("status") or {}).get("value")
+            states[model] = "unloaded" if v in (None, "unloaded", "failed") else ("loading" if v == "loading" else "loaded")
+            # modalities only: in router mode its context_length is the
+            # trained length, not the window (the config gives that)
+            info[model] = {k: v for k, v in describe(e).items() if k != "n_ctx"}
+        return states, info
 
     def _port(self, model):
         st = self._models().get(model) or {}
@@ -257,7 +284,7 @@ class Basalt(Provider):
             raise OSError(f"GET /v1/status answered {code}")
         return doc
 
-    def state(self):
+    def listing(self):
         try:
             code, doc = http_json("GET", f"{self.url}/v1/models")
             status = self._status()
@@ -265,16 +292,20 @@ class Basalt(Provider):
             raise Unavailable(f"basalt: {e}") from e
         if code != 200 or not isinstance(doc, dict):
             raise Unavailable(f"basalt: GET /v1/models answered {code}")
-        out = {}
+        states, info = {}, {}
         for m in doc.get("data", []):
+            if "id" not in m:
+                continue
             st = m.get("status")
             v = st.get("value") if isinstance(st, dict) else st
             if v in ("loaded",):
                 v = "asleep" if status.get("asleep") else "loaded"
             elif v not in ("loading",):
                 v = "unloaded"
-            out[m["id"]] = v
-        return out
+            states[m["id"]] = v
+            # Basalt reports the window it will run, loaded or not
+            info[m["id"]] = describe(m)
+        return states, info
 
     def busy(self, model):
         try:
@@ -321,6 +352,7 @@ class Model:
         self.weights_key = spec["weightsKey"]
         self.weights_paths = spec["weightsPaths"]
         self.settings_hash = spec["settingsHash"]
+        self.slot_context = spec.get("slotContext")  # llama-cpp: from the preset; else the provider's own
         self.inflight = 0  # requests the router is forwarding (or holding a slot for)
         self.unloading = False
         self.generation = 0  # bumped by every unload the router makes
@@ -381,18 +413,27 @@ class Router:
 
     # state
 
-    def states(self):
-        """{model name: state}, "unavailable" for models of a provider that cannot be reached."""
-        out = {}
+    def listing(self):
+        """({model name: state}, {model name: description}): "unavailable"
+        and no description for models of a provider that cannot be reached."""
+        states, info = {}, {}
         for p in self.providers.values():
             try:
-                st = p.state()
+                st, desc = p.listing()
             except Unavailable:
-                st = None
+                st, desc = None, {}
             for m in self.models.values():
                 if m.provider is p:
-                    out[m.name] = "unavailable" if st is None else st.get(m.name, "unloaded")
-        return out
+                    states[m.name] = "unavailable" if st is None else st.get(m.name, "unloaded")
+                    d = dict(desc.get(m.name) or {})
+                    if m.slot_context:
+                        d["n_ctx"] = m.slot_context
+                    info[m.name] = d
+        return states, info
+
+    def states(self):
+        """{model name: state}, "unavailable" for models of a provider that cannot be reached."""
+        return self.listing()[0]
 
     def is_busy(self, m):
         with self.lock:
@@ -630,9 +671,10 @@ def make_handler(router, api_key):
             if not self._authorized():
                 return
             if path == "/v1/models":
-                states = router.states()
-                data = [
-                    {
+                states, info = router.listing()
+                data = []
+                for m in router.models.values():
+                    entry = {
                         "id": m.name,
                         "object": "model",
                         "owned_by": m.provider.name,
@@ -640,8 +682,16 @@ def make_handler(router, api_key):
                         "provider": m.provider.name,
                         "state": states[m.name],
                     }
-                    for m in router.models.values()
-                ]
+                    d = info[m.name]
+                    # the context one request gets: meta.n_ctx as a
+                    # single-model llama-server lists it, context_length
+                    # as OpenRouter does
+                    if "n_ctx" in d:
+                        entry["meta"] = {"n_ctx": d["n_ctx"]}
+                        entry["context_length"] = d["n_ctx"]
+                    if "architecture" in d:
+                        entry["architecture"] = d["architecture"]
+                    data.append(entry)
                 self._send_json(200, {"object": "list", "data": data})
             elif path == "/router/status":
                 self._send_json(200, router.status())
